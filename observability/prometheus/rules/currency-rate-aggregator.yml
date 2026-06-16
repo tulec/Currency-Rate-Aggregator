@@ -1,0 +1,56 @@
+groups:
+  - name: currency-rate-aggregator
+    rules:
+      - alert: CurrencyRateAggregatorDown
+        expr: up{job="currency-rate-aggregator"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Currency Rate Aggregator is unavailable
+          description: Prometheus has been unable to scrape the application for more than one minute.
+
+      - alert: CurrencyRateAggregatorHighHTTPErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{job="currency-rate-aggregator",status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total{job="currency-rate-aggregator"}[5m])), 0.001)
+          ) > 0.05
+          and
+          sum(rate(http_requests_total{job="currency-rate-aggregator"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated HTTP 5xx error rate
+          description: More than 5 percent of requests have returned 5xx responses for five minutes.
+
+      - alert: CurrencyRateAggregatorHighLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(http_request_duration_seconds_bucket{job="currency-rate-aggregator"}[5m])
+            )
+          ) > 1
+          and
+          sum(rate(http_requests_total{job="currency-rate-aggregator"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated HTTP request latency
+          description: The 95th percentile request latency has exceeded one second for five minutes.
+
+      - alert: CurrencyRateAggregatorBankSourceErrors
+        expr: |
+          sum by (bank) (
+            increase(bank_request_errors_total{job="currency-rate-aggregator"}[10m])
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated bank source failures
+          description: Bank source {{ $labels.bank }} has produced more than five errors during the last ten minutes.

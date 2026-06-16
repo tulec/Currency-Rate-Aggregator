@@ -36,7 +36,7 @@ go run ./cmd/server
 
 Для этого режима требуется доступ в интернет. Отказ одного источника не блокирует результат, если хотя бы один другой источник вернул корректный курс.
 
-### Запуск всего окружения через Docker Compose
+### Запуск основного приложения через Docker Compose
 
 ```powershell
 docker compose up -d postgres app
@@ -71,6 +71,35 @@ docker compose down
 docker compose down -v
 ```
 
+### Запуск с Prometheus и Grafana
+
+Полный локальный observability-контур запускается одной командой:
+
+```powershell
+$env:GRAFANA_ADMIN_USER = 'admin'
+$env:GRAFANA_ADMIN_PASSWORD = 'change-me'
+docker compose up -d --build
+docker compose ps
+```
+
+Сервисы:
+
+| Сервис | URL | Назначение |
+| --- | --- | --- |
+| Application API | `http://localhost:8080` | HTTP API и `/metrics` |
+| Prometheus | `http://localhost:9090` | Сбор метрик, PromQL и alert rules |
+| Grafana | `http://localhost:3000` | Dashboard и визуализация |
+| PostgreSQL | `localhost:5433` | История курсов |
+
+Grafana автоматически получает Prometheus datasource и открывает dashboard
+`Currency Rate Aggregator`. Если переменные пользователя и пароля не заданы,
+локальные значения по умолчанию — `admin` / `change-me`; их нельзя использовать
+за пределами локальной разработки.
+
+Порты Grafana и Prometheus привязаны к `127.0.0.1` и не публикуются во внешнюю
+сеть хоста. Данные сохраняются в Docker volumes `grafana-data` и
+`prometheus-data`.
+
 ## Архитектура
 
 ```text
@@ -84,6 +113,7 @@ internal/metrics        метрики в формате Prometheus
 internal/ratelimit      ограничение частоты запросов по IP
 internal/service        агрегация и фоновое обновление
 internal/storage        PostgreSQL, запросы и миграции
+observability           Prometheus, alert rules и Grafana provisioning
 api.http                запросы для HTTP Client IntelliJ IDEA
 openapi.yaml            контракт OpenAPI
 ```
@@ -229,6 +259,8 @@ GET /rates?currency=USD
 GET /convert?from=USD&to=EUR&amount=100
 ```
 
+Ответ содержит `exchange_steps`: для каждого шага указаны направление, источник курса и применённый коэффициент. Конвертация между двумя иностранными валютами содержит два шага через RUB.
+
 RUB используется как базовая валюта:
 
 - иностранная валюта → RUB: `best_buy`;
@@ -256,16 +288,100 @@ GET /debug/pprof/
 
 Полный контракт находится в [openapi.yaml](openapi.yaml).
 
+## Мониторинг
+
+Приложение публикует метрики в Prometheus exposition format:
+
+| Метрика | Тип | Назначение |
+| --- | --- | --- |
+| `http_requests_total` | counter | Запросы по методу, маршруту и HTTP-статусу |
+| `http_request_duration_seconds` | histogram | Время ответа по методу, маршруту и статусу |
+| `rate_cache_hits_total` | counter | Успешные чтения кеша по валюте |
+| `rate_cache_misses_total` | counter | Промахи кеша по валюте |
+| `bank_request_errors_total` | counter | Ошибки внешних источников по банку |
+
+Prometheus опрашивает приложение каждые 15 секунд и хранит данные 15 дней.
+Конфигурация находится в:
+
+```text
+observability/prometheus/prometheus.yml
+```
+
+Проверить target:
+
+```text
+http://localhost:9090/targets
+```
+
+Посмотреть alert rules:
+
+```text
+http://localhost:9090/alerts
+```
+
+Настроены правила:
+
+- `CurrencyRateAggregatorDown` — приложение недоступно больше минуты;
+- `CurrencyRateAggregatorHighHTTPErrorRate` — доля 5xx выше 5%;
+- `CurrencyRateAggregatorHighLatency` — p95 latency выше одной секунды;
+- `CurrencyRateAggregatorBankSourceErrors` — повторяющиеся ошибки источника.
+
+Правила вычисляются Prometheus и отображаются в Grafana. Alertmanager в
+локальное окружение намеренно не включён, поэтому email, Telegram и другие
+внешние уведомления не отправляются.
+
+Provisioning Grafana находится в:
+
+```text
+observability/grafana/provisioning
+observability/grafana/dashboards
+```
+
+Dashboard содержит доступность приложения, request rate, долю 5xx, cache hit
+ratio, активные alerts, p95 latency, операции кеша и ошибки банковских
+источников.
+
+Для появления данных можно выполнить несколько запросов:
+
+```powershell
+1..10 | ForEach-Object {
+    curl.exe -s "http://localhost:8080/rates?currency=USD" | Out-Null
+}
+```
+
+Остановить окружение без удаления накопленных данных:
+
+```powershell
+docker compose down
+```
+
+Удалить PostgreSQL, Prometheus и Grafana volumes:
+
+```powershell
+docker compose down -v
+```
+
 ## HTTP Client
 
 Готовые запросы находятся в [api.http](api.http). Файл поддерживается встроенным HTTP Client IntelliJ IDEA и совместимыми инструментами.
 
 ## База данных
 
-Миграции встроены через `embed` и применяются при запуске приложения:
+Миграции управляются `pressly/goose`, встроены через `embed` и автоматически
+применяются при запуске приложения:
 
 ```text
 internal/storage/migrations
+```
+
+Goose хранит применённые версии в таблице `goose_db_version`, поэтому при
+повторном запуске уже выполненные миграции не запускаются заново. Каждый SQL-файл
+содержит секции `-- +goose Up` и `-- +goose Down`.
+
+Проверить состояние миграций через CLI:
+
+```powershell
+go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir internal/storage/migrations postgres $env:DATABASE_URL status
 ```
 
 Основная таблица:
@@ -333,5 +449,3 @@ go test -race ./...
 - `go vet ./...`;
 - live smoke-тест реальных источников;
 - smoke-тест PostgreSQL, миграций и history API.
-
-

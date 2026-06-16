@@ -160,6 +160,15 @@ paths:
                       amount: 100
                       converted_amount: 91.2
                       rate: 0.912
+                      exchange_steps:
+                        - from: USD
+                          to: RUB
+                          source: T-Bank
+                          rate: 73.1
+                        - from: RUB
+                          to: EUR
+                          source: Frankfurter
+                          rate: 0.012476
         "400":
           description: Missing or invalid currency/amount query parameter.
           content:
@@ -486,6 +495,7 @@ components:
         - amount
         - converted_amount
         - rate
+        - exchange_steps
       properties:
         from:
           type: string
@@ -505,6 +515,34 @@ components:
           type: number
           format: double
           example: 0.912
+        exchange_steps:
+          type: array
+          description: Rate sources and multipliers applied to perform the conversion through RUB.
+          items:
+            $ref: "#/components/schemas/ConversionStep"
+    ConversionStep:
+      type: object
+      required:
+        - from
+        - to
+        - source
+        - rate
+      properties:
+        from:
+          type: string
+          example: USD
+        to:
+          type: string
+          example: RUB
+        source:
+          type: string
+          description: Bank or reference rate source selected by the aggregator.
+          example: T-Bank
+        rate:
+          type: number
+          format: double
+          description: Multiplier applied to the amount at this conversion step.
+          example: 73.1
     CurrencyRate:
       type: object
       required:
