@@ -312,6 +312,99 @@ func TestAggregatorFetchRatesRunsClientsInParallel(t *testing.T) {
 	}
 }
 
+func TestAggregatorLimitsBankCallsAcrossConcurrentRequests(t *testing.T) {
+	var inFlight int32
+	var maxInFlight int32
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	clients := testClients(
+		testClient{name: "Bank A", rate: domain.CurrencyRate{Currency: "USD", Buy: 91, Sell: 92}, started: started, release: release, inFlight: &inFlight, maxInFlight: &maxInFlight},
+		testClient{name: "Bank B", rate: domain.CurrencyRate{Currency: "USD", Buy: 90, Sell: 93}, started: started, release: release, inFlight: &inFlight, maxInFlight: &maxInFlight},
+	)
+	aggregator := NewAggregator(clients, WithMaxConcurrentFetches(2))
+	done := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := aggregator.FetchRates(context.Background(), "USD")
+			done <- err
+		}()
+	}
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			require.FailNow(t, "timed out waiting for limited bank calls to start")
+		}
+	}
+	select {
+	case <-started:
+		require.FailNow(t, "bank call exceeded the configured global limit")
+	case <-time.After(25 * time.Millisecond):
+	}
+	require.Equal(t, int32(2), atomic.LoadInt32(&maxInFlight))
+
+	close(release)
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			require.FailNow(t, "timed out waiting for rate aggregation")
+		}
+	}
+	require.Equal(t, 2, len(started), "the two queued source calls should complete after slots are released")
+}
+
+func TestAggregatorCanceledSemaphoreWaitDoesNotLeakSlot(t *testing.T) {
+	started := make(chan struct{}, 3)
+	release := make(chan struct{})
+	aggregator := NewAggregator(testClients(
+		testClient{name: "Bank A", rate: domain.CurrencyRate{Currency: "USD", Buy: 91, Sell: 92}, started: started, release: release},
+	), WithMaxConcurrentFetches(1))
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := aggregator.FetchRates(context.Background(), "USD")
+		firstDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		require.FailNow(t, "timed out waiting for first bank call")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := aggregator.RefreshRates(ctx, "USD")
+		secondDone <- err
+	}()
+	select {
+	case err := <-secondDone:
+		require.FailNowf(t, "queued request completed while the only slot was held", "error = %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	require.Equal(t, 0, len(started), "queued request must still be waiting for a slot")
+	cancel()
+	select {
+	case err := <-secondDone:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		require.FailNow(t, "canceled semaphore waiter did not return")
+	}
+	close(release)
+	select {
+	case err := <-firstDone:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		require.FailNow(t, "first bank call did not finish")
+	}
+
+	_, err := aggregator.RefreshRates(context.Background(), "USD")
+	require.NoError(t, err, "a later request should acquire the released semaphore slot")
+	require.Equal(t, 1, len(started), "only the later request should enter after the first call")
+}
+
 func TestAggregatorFetchRatesStopsOnContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{}, 1)

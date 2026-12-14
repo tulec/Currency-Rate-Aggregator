@@ -119,6 +119,8 @@ func (h handlers) ratesHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusGatewayTimeout, "request timed out")
 		case errors.Is(err, domain.ErrInvalidCurrencyCode):
 			writeError(w, http.StatusBadRequest, "currency must be a 3-letter code")
+		case errors.Is(err, service.ErrOverloaded):
+			writeOverloadedError(w)
 		case errors.Is(err, service.ErrNoRatesAvailable):
 			writeError(w, http.StatusServiceUnavailable, "no rates available")
 		default:
@@ -341,11 +343,18 @@ func (h handlers) writeRatesError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusGatewayTimeout, "request timed out")
 	case errors.Is(err, domain.ErrInvalidCurrencyCode):
 		writeError(w, http.StatusBadRequest, "currency must be a 3-letter code")
+	case errors.Is(err, service.ErrOverloaded):
+		writeOverloadedError(w)
 	case errors.Is(err, service.ErrNoRatesAvailable):
 		writeError(w, http.StatusServiceUnavailable, "no rates available")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to fetch rates")
 	}
+}
+
+func writeOverloadedError(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeError(w, http.StatusServiceUnavailable, service.ErrOverloaded.Error())
 }
 
 func parseHistoryLimit(value string) (int, error) {

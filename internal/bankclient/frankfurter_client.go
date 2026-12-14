@@ -75,11 +75,11 @@ func (c *FrankfurterClient) FetchRate(ctx context.Context, currency string) (dom
 
 	endpoint, err := frankfurterRateURL(c.baseURL, normalized, "RUB")
 	if err != nil {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: build Frankfurter request: %w", domain.ErrBankUnavailable, err)
+		return domain.CurrencyRate{}, markBankErrorPermanent(fmt.Errorf("%w: build Frankfurter request: %w", domain.ErrBankUnavailable, err))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: build Frankfurter request: %w", domain.ErrBankUnavailable, err)
+		return domain.CurrencyRate{}, markBankErrorPermanent(fmt.Errorf("%w: build Frankfurter request: %w", domain.ErrBankUnavailable, err))
 	}
 	req.Header.Set("User-Agent", "currency-rate-aggregator/1.0")
 	req.Header.Set("Accept", "application/json")
@@ -94,7 +94,7 @@ func (c *FrankfurterClient) FetchRate(ctx context.Context, currency string) (dom
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity:
 		return domain.CurrencyRate{}, domain.ErrCurrencyNotFound
 	case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
-		return domain.CurrencyRate{}, fmt.Errorf("%w: Frankfurter returned HTTP %d", domain.ErrBankUnavailable, resp.StatusCode)
+		return domain.CurrencyRate{}, newBankHTTPStatusError("Frankfurter", resp.StatusCode)
 	}
 
 	var payload frankfurterRateResponse

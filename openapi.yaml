@@ -2,7 +2,12 @@ openapi: 3.0.3
 info:
   title: Currency Rate Aggregator API
   version: 1.0.0
-  description: HTTP API for aggregating Bank of Russia exchange-rate data, Frankfurter reference rates, T-Bank public JSON rates, optional mock rates, and stored PostgreSQL history.
+  description: >-
+    HTTP API for aggregating Bank of Russia exchange-rate data, Frankfurter reference rates,
+    T-Bank public JSON rates, optional mock rates, and stored PostgreSQL history.
+    When KAFKA_BROKERS is configured, fresh rates are synchronously published to Kafka
+    and history is persisted asynchronously by a consumer group. A successful rates
+    response may precede the corresponding history entries. Cache hits do not publish events.
 servers:
   - url: http://localhost:8080
 tags:
@@ -96,7 +101,13 @@ paths:
         "499":
           $ref: "#/components/responses/RequestCanceled"
         "503":
-          description: No source returned a usable rate.
+          description: No source returned a usable rate, or the fresh-aggregation admission limit is full.
+          headers:
+            Retry-After:
+              description: Present for overload responses; seconds before retrying.
+              schema:
+                type: integer
+                example: 1
           content:
             application/json:
               schema:
@@ -105,6 +116,9 @@ paths:
                 noRates:
                   value:
                     error: no rates available
+                overloaded:
+                  value:
+                    error: service overloaded
         "504":
           $ref: "#/components/responses/RequestTimedOut"
   /convert:
@@ -186,7 +200,13 @@ paths:
         "499":
           $ref: "#/components/responses/RequestCanceled"
         "503":
-          description: No source returned a usable rate.
+          description: No source returned a usable rate, or the fresh-aggregation admission limit is full.
+          headers:
+            Retry-After:
+              description: Present for overload responses; seconds before retrying.
+              schema:
+                type: integer
+                example: 1
           content:
             application/json:
               schema:
@@ -195,6 +215,9 @@ paths:
                 noRates:
                   value:
                     error: no rates available
+                overloaded:
+                  value:
+                    error: service overloaded
         "504":
           $ref: "#/components/responses/RequestTimedOut"
   /rates/history:

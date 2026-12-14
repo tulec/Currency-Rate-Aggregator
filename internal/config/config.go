@@ -29,23 +29,37 @@ const (
 )
 
 type Config struct {
-	HTTPAddr            string
-	ReadTimeout         time.Duration
-	WriteTimeout        time.Duration
-	ShutdownTimeout     time.Duration
-	CacheTTL            time.Duration
-	DatabaseURL         string
-	SchedulerInterval   time.Duration
-	SchedulerCurrencies []string
-	RateLimitRPM        int
-	RateSources         []string
-	CBRDailyURL         string
-	FrankfurterBaseURL  string
-	TBankRatesURL       string
-	TBankRateCategory   string
+	HTTPAddr                string
+	ReadTimeout             time.Duration
+	WriteTimeout            time.Duration
+	ShutdownTimeout         time.Duration
+	CacheTTL                time.Duration
+	DatabaseURL             string
+	SchedulerInterval       time.Duration
+	SchedulerCurrencies     []string
+	RateLimitRPM            int
+	RateSources             []string
+	CBRDailyURL             string
+	FrankfurterBaseURL      string
+	TBankRatesURL           string
+	TBankRateCategory       string
+	MaxConcurrentFetches    int
+	MaxInFlightRequests     int
+	CircuitFailureThreshold int
+	CircuitOpenTimeout      time.Duration
+	RetryAttempts           int
+	RetryBaseDelay          time.Duration
+	RetryMaxDelay           time.Duration
+	SourceTimeout           time.Duration
+	KafkaBrokers            []string
+	KafkaTopic              string
 }
 
 func Load() (Config, error) {
+	extra, err := loadProcessingConfig()
+	if err != nil {
+		return Config{}, err
+	}
 	port, err := envPort("PORT", defaultPort)
 	if err != nil {
 		return Config{}, err
@@ -99,20 +113,30 @@ func Load() (Config, error) {
 	tbankRateCategory := envString("TBANK_RATE_CATEGORY", defaultTBankCategory)
 
 	return Config{
-		HTTPAddr:            ":" + port,
-		ReadTimeout:         readTimeout,
-		WriteTimeout:        writeTimeout,
-		ShutdownTimeout:     shutdownTimeout,
-		CacheTTL:            cacheTTL,
-		DatabaseURL:         databaseURL,
-		SchedulerInterval:   schedulerInterval,
-		SchedulerCurrencies: schedulerCurrencies,
-		RateLimitRPM:        rateLimitRPM,
-		RateSources:         rateSources,
-		CBRDailyURL:         cbrDailyURL,
-		FrankfurterBaseURL:  frankfurterBaseURL,
-		TBankRatesURL:       tbankRatesURL,
-		TBankRateCategory:   tbankRateCategory,
+		HTTPAddr:                ":" + port,
+		ReadTimeout:             readTimeout,
+		WriteTimeout:            writeTimeout,
+		ShutdownTimeout:         shutdownTimeout,
+		CacheTTL:                cacheTTL,
+		DatabaseURL:             databaseURL,
+		SchedulerInterval:       schedulerInterval,
+		SchedulerCurrencies:     schedulerCurrencies,
+		RateLimitRPM:            rateLimitRPM,
+		RateSources:             rateSources,
+		CBRDailyURL:             cbrDailyURL,
+		FrankfurterBaseURL:      frankfurterBaseURL,
+		TBankRatesURL:           tbankRatesURL,
+		TBankRateCategory:       tbankRateCategory,
+		MaxConcurrentFetches:    extra.MaxConcurrentFetches,
+		MaxInFlightRequests:     extra.MaxInFlightRequests,
+		CircuitFailureThreshold: extra.CircuitFailureThreshold,
+		CircuitOpenTimeout:      extra.CircuitOpenTimeout,
+		RetryAttempts:           extra.RetryAttempts,
+		RetryBaseDelay:          extra.RetryBaseDelay,
+		RetryMaxDelay:           extra.RetryMaxDelay,
+		SourceTimeout:           extra.SourceTimeout,
+		KafkaBrokers:            extra.KafkaBrokers,
+		KafkaTopic:              extra.KafkaTopic,
 	}, nil
 }
 

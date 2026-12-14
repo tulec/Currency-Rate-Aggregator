@@ -1,5 +1,9 @@
 .git/
 .gocache/
+.gocache-*/
+profiles/
+.tmp/
+out/
 .docker-config/
 python-embed/
 python-embed.zip

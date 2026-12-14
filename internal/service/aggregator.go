@@ -16,19 +16,51 @@ import (
 
 var (
 	ErrNoRatesAvailable   = errors.New("no rates available")
+	ErrOverloaded         = errors.New("service overloaded")
 	errUnexpectedCurrency = errors.New("bank returned unexpected currency")
 )
 
-type Aggregator struct {
-	clients []bankclient.BankClient
-	cache   rateCache
-	store   rateStore
-	metrics aggregatorMetrics
-	logger  *slog.Logger
-	now     func() time.Time
+const defaultMaxConcurrentFetches = 4
+const defaultMaxInFlightRequests = 32
+
+// Option configures an Aggregator at construction time.
+type Option func(*Aggregator)
+
+// WithMaxConcurrentFetches limits bank calls across all concurrent requests
+// handled by an Aggregator. Values below one are clamped to one.
+func WithMaxConcurrentFetches(n int) Option {
+	return func(a *Aggregator) {
+		if n < 1 {
+			n = 1
+		}
+		a.fetchSlots = make(chan struct{}, n)
+	}
 }
 
-func NewAggregator(clients []bankclient.BankClient) *Aggregator {
+// WithMaxInFlightRequests bounds admitted fresh aggregations, including work
+// waiting for source-fetch slots. Requests beyond the limit are rejected with
+// ErrOverloaded instead of waiting. Values below one are clamped to one.
+func WithMaxInFlightRequests(n int) Option {
+	return func(a *Aggregator) {
+		if n < 1 {
+			n = 1
+		}
+		a.inFlightSlots = make(chan struct{}, n)
+	}
+}
+
+type Aggregator struct {
+	clients       []bankclient.BankClient
+	cache         rateCache
+	store         rateStore
+	metrics       aggregatorMetrics
+	logger        *slog.Logger
+	now           func() time.Time
+	fetchSlots    chan struct{}
+	inFlightSlots chan struct{}
+}
+
+func NewAggregator(clients []bankclient.BankClient, options ...Option) *Aggregator {
 	copied := make([]bankclient.BankClient, 0, len(clients))
 	for _, client := range clients {
 		if isNilInterface(client) {
@@ -37,23 +69,31 @@ func NewAggregator(clients []bankclient.BankClient) *Aggregator {
 		copied = append(copied, client)
 	}
 
-	return &Aggregator{
-		clients: copied,
-		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		now:     func() time.Time { return time.Now().UTC() },
+	aggregator := &Aggregator{
+		clients:       copied,
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		now:           func() time.Time { return time.Now().UTC() },
+		fetchSlots:    make(chan struct{}, defaultMaxConcurrentFetches),
+		inFlightSlots: make(chan struct{}, defaultMaxInFlightRequests),
 	}
+	for _, option := range options {
+		if option != nil {
+			option(aggregator)
+		}
+	}
+	return aggregator
 }
 
-func NewAggregatorWithCache(clients []bankclient.BankClient, cache rateCache) *Aggregator {
-	aggregator := NewAggregator(clients)
+func NewAggregatorWithCache(clients []bankclient.BankClient, cache rateCache, options ...Option) *Aggregator {
+	aggregator := NewAggregator(clients, options...)
 	if !isNilInterface(cache) {
 		aggregator.cache = cache
 	}
 	return aggregator
 }
 
-func NewAggregatorWithCacheAndStore(clients []bankclient.BankClient, cache rateCache, store rateStore) *Aggregator {
-	aggregator := NewAggregatorWithCache(clients, cache)
+func NewAggregatorWithCacheAndStore(clients []bankclient.BankClient, cache rateCache, store rateStore, options ...Option) *Aggregator {
+	aggregator := NewAggregatorWithCache(clients, cache, options...)
 	if !isNilInterface(store) {
 		aggregator.store = store
 	}
@@ -100,6 +140,13 @@ func (a *Aggregator) FetchRates(ctx context.Context, currency string) (domain.Ra
 		return domain.RateResult{}, ErrNoRatesAvailable
 	}
 
+	if !a.admitFreshRequest() {
+		return domain.RateResult{}, ErrOverloaded
+	}
+	defer a.releaseFreshRequest()
+	if err := ctx.Err(); err != nil {
+		return domain.RateResult{}, err
+	}
 	return a.fetchFreshRates(ctx, normalized)
 }
 
@@ -117,7 +164,27 @@ func (a *Aggregator) RefreshRates(ctx context.Context, currency string) (domain.
 		return domain.RateResult{}, ErrNoRatesAvailable
 	}
 
+	if !a.admitFreshRequest() {
+		return domain.RateResult{}, ErrOverloaded
+	}
+	defer a.releaseFreshRequest()
+	if err := ctx.Err(); err != nil {
+		return domain.RateResult{}, err
+	}
 	return a.fetchFreshRates(ctx, normalized)
+}
+
+func (a *Aggregator) admitFreshRequest() bool {
+	select {
+	case a.inFlightSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *Aggregator) releaseFreshRequest() {
+	<-a.inFlightSlots
 }
 
 func (a *Aggregator) fetchFreshRates(ctx context.Context, normalized string) (domain.RateResult, error) {
@@ -126,7 +193,17 @@ func (a *Aggregator) fetchFreshRates(ctx context.Context, normalized string) (do
 	for _, client := range a.clients {
 		client := client
 		workers.Go(func() error {
+			select {
+			case a.fetchSlots <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if err := ctx.Err(); err != nil {
+				<-a.fetchSlots
+				return err
+			}
 			result := fetchClientRate(ctx, client, normalized)
+			<-a.fetchSlots
 			select {
 			case results <- result:
 				return nil

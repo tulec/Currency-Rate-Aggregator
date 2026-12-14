@@ -82,7 +82,7 @@ func (c *TBankClient) FetchRate(ctx context.Context, currency string) (domain.Cu
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: build T-Bank request: %w", domain.ErrBankUnavailable, err)
+		return domain.CurrencyRate{}, markBankErrorPermanent(fmt.Errorf("%w: build T-Bank request: %w", domain.ErrBankUnavailable, err))
 	}
 	req.Header.Set("User-Agent", "currency-rate-aggregator/1.0")
 	req.Header.Set("Accept", "application/json")
@@ -94,7 +94,7 @@ func (c *TBankClient) FetchRate(ctx context.Context, currency string) (domain.Cu
 	defer resp.Body.Close()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: T-Bank returned HTTP %d", domain.ErrBankUnavailable, resp.StatusCode)
+		return domain.CurrencyRate{}, newBankHTTPStatusError("T-Bank", resp.StatusCode)
 	}
 
 	var payload tbankRatesResponse

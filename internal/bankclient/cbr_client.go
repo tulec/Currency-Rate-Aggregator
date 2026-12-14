@@ -77,7 +77,7 @@ func (c *CBRClient) FetchRate(ctx context.Context, currency string) (domain.Curr
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: build CBR request: %w", domain.ErrBankUnavailable, err)
+		return domain.CurrencyRate{}, markBankErrorPermanent(fmt.Errorf("%w: build CBR request: %w", domain.ErrBankUnavailable, err))
 	}
 	req.Header.Set("User-Agent", "currency-rate-aggregator/1.0")
 
@@ -92,7 +92,7 @@ func (c *CBRClient) FetchRate(ctx context.Context, currency string) (domain.Curr
 	}(resp.Body)
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return domain.CurrencyRate{}, fmt.Errorf("%w: CBR returned HTTP %d", domain.ErrBankUnavailable, resp.StatusCode)
+		return domain.CurrencyRate{}, newBankHTTPStatusError("CBR", resp.StatusCode)
 	}
 
 	var payload cbrDailyRates

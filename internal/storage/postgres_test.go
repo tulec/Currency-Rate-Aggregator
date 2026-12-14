@@ -60,13 +60,14 @@ func TestGooseProviderLoadsEmbeddedPostgresMigrations(t *testing.T) {
 		"newGooseProvider() error = %v", err)
 
 	sources := provider.ListSources()
-	require.Lenf(t, sources, 2,
-		"goose migration sources = %d, want 2", len(sources))
-	require.Falsef(t, sources[0].Version != 1 || sources[1].Version != 2,
-		"goose migration versions = [%d %d], want [1 2]", sources[0].Version, sources[1].Version)
+	require.Lenf(t, sources, 3,
+		"goose migration sources = %d, want 3", len(sources))
+	require.Falsef(t, sources[0].Version != 1 || sources[1].Version != 2 || sources[2].Version != 3,
+		"goose migration versions = [%d %d %d], want [1 2 3]", sources[0].Version, sources[1].Version, sources[2].Version)
 
 	assertGooseMigrationFile(t, "migrations/001_create_rates_table.sql", "BIGSERIAL PRIMARY KEY", "DROP TABLE IF EXISTS rates")
 	assertGooseMigrationFile(t, "migrations/002_create_rates_index.sql", "CREATE INDEX IF NOT EXISTS idx_rates_currency_fetched_at", "DROP INDEX IF EXISTS idx_rates_currency_fetched_at")
+	assertGooseMigrationFile(t, "migrations/003_create_processed_rate_events.sql", "CREATE TABLE IF NOT EXISTS processed_rate_events", "DROP TABLE IF EXISTS processed_rate_events")
 }
 
 func assertGooseMigrationFile(t *testing.T, name string, upSQL string, downSQL string) {

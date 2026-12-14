@@ -1,0 +1,9 @@
+# Reproducible grade-4 demonstration, with no live bank requests.
+# Use after docker-compose.yml and docker-compose.kafka.yml.
+services:
+  app:
+    environment:
+      RATE_SOURCES: mock
+      RETRY_ATTEMPTS: "1"
+      CACHE_TTL: 1s
+      SCHEDULER_INTERVAL: 1h
