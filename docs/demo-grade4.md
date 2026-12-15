@@ -70,4 +70,3 @@ docker compose -f docker-compose.yml -f docker-compose.kafka.yml -f docker-compo
 
 Сопоставление всех требований с кодом: [grade4.md](grade4.md).
 Профили для сдачи: [profile-bundle.md](profile-bundle.md).
-Результат выполненной проверки: [verification-grade4.md](verification-grade4.md).
